@@ -116,6 +116,7 @@ async function callGroqFree(systemPrompt, userPrompt) {
       response_format: { type: 'json_object' },
       temperature: 0.92,
     }),
+    signal: AbortSignal.timeout(25000),
   });
   if (!res.ok) throw new Error(`Groq HTTP ${res.status}`);
   const data = await res.json();
@@ -134,6 +135,7 @@ async function callGeminiFree(systemPrompt, userPrompt) {
       contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
       generationConfig: { temperature: 0.92, responseMimeType: 'application/json' },
     }),
+    signal: AbortSignal.timeout(25000),
   });
   if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
   const data = await res.json();
@@ -178,6 +180,7 @@ async function callOpenAIOptional(systemPrompt, userPrompt) {
       response_format: { type: 'json_object' },
       temperature: 0.92,
     }),
+    signal: AbortSignal.timeout(25000),
   });
   if (!res.ok) throw new Error(`OpenAI HTTP ${res.status}`);
   const data = await res.json();
