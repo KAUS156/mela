@@ -4,9 +4,9 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 
 const execFileAsync = promisify(execFile);
-const WIDTH = 1080;
-const HEIGHT = 1920;
-const FPS = 30;
+const WIDTH = 720;
+const HEIGHT = 1280;
+const FPS = 24;
 
 let lastMusicFile = '';
 
@@ -491,11 +491,17 @@ export async function createShortsVideo({
   const captions = buildCaptions(scriptText, duration);
   const style = getMoodVisualStyle(musicMood);
 
-  let bgmPath = pickUserMusic(musicMood);
-  if (!bgmPath) {
-    console.log(`[AI Music] Synthesizing fresh ${musicMood} mood background track...`);
-    await generateAutoBgm(targetDuration, autoBgmPath, musicMood);
-    bgmPath = autoBgmPath;
+  const musicEnabled = String(process.env.AI_MUSIC_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
+  let bgmPath = null;
+  if (musicEnabled) {
+    bgmPath = pickUserMusic(musicMood);
+    if (!bgmPath) {
+      console.log(`[AI Music] Synthesizing fresh ${musicMood} mood background track...`);
+      await generateAutoBgm(targetDuration, autoBgmPath, musicMood);
+      bgmPath = autoBgmPath;
+    }
+  } else {
+    console.log('[AI Music] Disabled by AI_MUSIC_ENABLED=false; using voice only.');
   }
 
   const bgInput = hasBackground
@@ -524,12 +530,15 @@ export async function createShortsVideo({
     captionInput = captionOutput;
   });
 
-  filterParts.push(
-    `[${captionInput}]null[v]`,
-    `[1:a]volume=1.0[voice]`,
-    `[2:a]volume=${bgmVolume},afade=t=in:st=0:d=0.8,afade=t=out:st=${Math.max(0, targetDuration - 1.3)}:d=1.1[bgm]`,
-    `[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2,aformat=sample_rates=48000:channel_layouts=stereo,alimiter=limit=0.95[aout]`
-  );
+  filterParts.push(`[${captionInput}]null[v]`, `[1:a]volume=1.0[voice]`);
+  if (bgmPath) {
+    filterParts.push(
+      `[2:a]volume=${bgmVolume},afade=t=in:st=0:d=0.8,afade=t=out:st=${Math.max(0, targetDuration - 1.3)}:d=1.1[bgm]`,
+      `[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2,aformat=sample_rates=48000:channel_layouts=stereo,alimiter=limit=0.95[aout]`
+    );
+  } else {
+    filterParts.push(`[voice]aformat=sample_rates=48000:channel_layouts=stereo,alimiter=limit=0.95[aout]`);
+  }
 
   const filterComplex = filterParts.join(';');
 
@@ -541,10 +550,7 @@ export async function createShortsVideo({
         ...bgInput,
         '-i',
         audioPath,
-        '-stream_loop',
-        '-1',
-        '-i',
-        bgmPath,
+        ...(bgmPath ? ['-stream_loop', '-1', '-i', bgmPath] : []),
         '-filter_complex',
         filterComplex,
         '-map',
@@ -558,13 +564,15 @@ export async function createShortsVideo({
         '-c:v',
         'libx264',
         '-preset',
-        'veryfast',
+        'ultrafast',
+        '-threads',
+        '1',
         '-pix_fmt',
         'yuv420p',
         '-c:a',
         'aac',
         '-b:a',
-        '192k',
+        '128k',
         '-ar',
         '48000',
         '-ac',
