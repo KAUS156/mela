@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Political Shorts Studio — YT · IG · FB</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #020617; }
+    .glass {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    .status-pending { color: #fbbf24; }
+    .status-approved { color: #34d399; }
+    .status-published { color: #38bdf8; }
+    .status-rejected { color: #f87171; }
+  </style>
+</head>
+<body class="min-h-screen text-slate-100">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+      <div>
+        <h1 class="text-2xl md:text-3xl font-bold tracking-tight">
+          🇮🇳 Political Shorts Studio
+        </h1>
+        <p class="text-slate-400 text-sm mt-1">
+          YouTube · Instagram · Facebook · AI background + topic-matched music · 3 videos/day
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <input id="tokenInput" type="password" placeholder="ADMIN_TOKEN"
+          class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm w-48 focus:outline-none focus:ring-2 focus:ring-red-500/50" />
+        <button onclick="saveToken()" class="bg-red-600 hover:bg-red-500 text-white px-4 py-2 rounded-xl text-sm font-semibold">
+          Login
+        </button>
+      </div>
+    </header>
+
+    <!-- Controls -->
+    <div class="glass rounded-2xl p-5 mb-6 flex flex-col md:flex-row gap-3 items-stretch md:items-end">
+      <div class="flex-1">
+        <label class="text-xs text-slate-400 mb-1 block">Custom topic (optional)</label>
+        <input id="topicInput" type="text" placeholder="जैसे: युवा बेरोजगारी और राजनीतिक वादे"
+          class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-500/40" />
+      </div>
+      <button onclick="generateNow()" id="genBtn"
+        class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-5 py-2.5 rounded-xl text-sm transition">
+        ⚡ Generate Now
+      </button>
+      <a id="ytAuthLink" href="#" onclick="openYtAuth(event)"
+        class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-medium px-4 py-2.5 rounded-xl text-sm text-center">
+        YouTube OAuth
+      </a>
+      <button onclick="loadDrafts()" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 px-4 py-2.5 rounded-xl text-sm">
+        🔄 Refresh
+      </button>
+    </div>
+
+    <!-- Platform status -->
+    <div id="platformStatus" class="grid grid-cols-3 gap-3 mb-6 text-center text-xs"></div>
+
+    <!-- Drafts grid -->
+    <div id="drafts" class="grid md:grid-cols-2 gap-5">
+      <p class="text-slate-500 col-span-full text-center py-12">Login करके drafts देखें…</p>
+    </div>
+  </div>
+
+  <script>
+    const TOKEN_KEY = 'political_shorts_admin_token';
+
+    function getToken() {
+      return localStorage.getItem(TOKEN_KEY) || '';
+    }
+    function saveToken() {
+      const v = document.getElementById('tokenInput').value.trim();
+      if (v) {
+        localStorage.setItem(TOKEN_KEY, v);
+        loadDrafts();
+        loadHealth();
+      }
+    }
+    document.getElementById('tokenInput').value = getToken();
+
+    async function api(path, opts = {}) {
+      const headers = { ...(opts.headers || {}), 'x-admin-token': getToken() };
+      if (opts.body && typeof opts.body === 'object') {
+        headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(opts.body);
+      }
+      const res = await fetch(path, { ...opts, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return data;
+    }
+
+    async function loadHealth() {
+      try {
+        const h = await fetch('/api/health').then(r => r.json());
+        const el = document.getElementById('platformStatus');
+        const chip = (name, ok) =>
+          `<div class="glass rounded-xl py-2 ${ok ? 'text-emerald-400' : 'text-slate-500'}">${ok ? '●' : '○'} ${name}</div>`;
+        el.innerHTML =
+          chip('YouTube', h.platforms?.youtube) +
+          chip('Facebook', h.platforms?.facebook) +
+          chip('Instagram', h.platforms?.instagram);
+      } catch {}
+    }
+
+    async function loadDrafts() {
+      if (!getToken()) return;
+      const box = document.getElementById('drafts');
+      box.innerHTML = '<p class="text-slate-500 col-span-full text-center py-8">Loading…</p>';
+      try {
+        const { drafts } = await api('/api/drafts');
+        if (!drafts.length) {
+          box.innerHTML = '<p class="text-slate-500 col-span-full text-center py-12">कोई draft नहीं। Generate Now दबाएँ या scheduler का इंतज़ार करें।</p>';
+          return;
+        }
+        box.innerHTML = drafts.map(renderCard).join('');
+      } catch (err) {
+        box.innerHTML = `<p class="text-rose-400 col-span-full text-center">${err.message}</p>`;
+      }
+    }
+
+    function renderCard(d) {
+      const statusClass = 'status-' + (d.status || 'pending').replace('_', '-');
+      const platforms = d.platforms || {};
+      const links = [];
+      if (platforms.youtube?.url) links.push(`<a href="${platforms.youtube.url}" target="_blank" class="text-red-400 underline text-xs">YouTube</a>`);
+      if (platforms.facebook?.url) links.push(`<a href="${platforms.facebook.url}" target="_blank" class="text-blue-400 underline text-xs">Facebook</a>`);
+      if (platforms.instagram?.url) links.push(`<a href="${platforms.instagram.url}" target="_blank" class="text-pink-400 underline text-xs">Instagram</a>`);
+
+      return `
+        <div class="glass rounded-2xl overflow-hidden flex flex-col">
+          <div class="grid grid-cols-2 gap-1 bg-black p-1">
+            <div class="aspect-[9/16] max-h-72 bg-slate-950 relative rounded-lg overflow-hidden">
+              ${d.videoUrl ? `<video src="${d.videoUrl}" poster="${d.thumbnailUrl || ''}" controls class="w-full h-full object-contain"></video>` : ''}
+            </div>
+            <div class="aspect-[9/16] max-h-72 bg-slate-950 relative rounded-lg overflow-hidden">
+              ${d.thumbnailUrl ? `<img src="${d.thumbnailUrl}" class="w-full h-full object-cover" alt="AI Thumbnail" />` : ''}
+              <span class="absolute top-2 left-2 bg-black/75 text-[10px] px-2 py-0.5 rounded text-amber-300">Thumbnail • ${escapeHtml(d.musicMood || 'serious')}</span>
+            </div>
+          </div>
+          <div class="p-4 flex flex-col gap-2 flex-1">
+            <div class="flex items-start justify-between gap-2">
+              <h3 class="font-semibold text-sm leading-snug">${escapeHtml(d.title || '')}</h3>
+              <span class="text-xs font-medium ${statusClass} whitespace-nowrap">${d.status}</span>
+            </div>
+            <p class="text-xs text-slate-400 line-clamp-3">${escapeHtml(d.script || '')}</p>
+            ${d.keywords?.length ? `<p class="text-[10px] text-slate-500">🔑 ${d.keywords.join(', ')}</p>` : ''}
+            ${d.error ? `<p class="text-xs text-rose-300 bg-rose-950/50 border border-rose-800/40 p-2 rounded-lg">⚠️ ${escapeHtml(d.error)}</p>` : ''}
+            ${links.length ? `<div class="flex gap-3">${links.join('')}</div>` : ''}
+            ${d.status === 'pending_approval' ? `
+              <div class="grid grid-cols-2 gap-2 pt-2 mt-auto border-t border-slate-800">
+                <button onclick="approveDraft('${d.id}')" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 py-2 rounded-xl text-sm font-semibold">✅ Approve & Publish</button>
+                <button onclick="rejectDraft('${d.id}')" class="bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 py-2 rounded-xl text-sm font-semibold">❌ Reject</button>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    async function generateNow() {
+      const btn = document.getElementById('genBtn');
+      btn.disabled = true;
+      btn.textContent = 'Generating…';
+      try {
+        const topic = document.getElementById('topicInput').value.trim();
+        await api('/api/generate', { method: 'POST', body: { topic } });
+        await loadDrafts();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '⚡ Generate Now';
+      }
+    }
+
+    async function approveDraft(id) {
+      if (!confirm('Approve और सभी connected platforms पर publish करें?')) return;
+      try {
+        await api(`/api/drafts/${id}/approve`, { method: 'POST' });
+        await loadDrafts();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    async function rejectDraft(id) {
+      try {
+        await api(`/api/drafts/${id}/reject`, { method: 'POST' });
+        await loadDrafts();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    function openYtAuth(e) {
+      e.preventDefault();
+      const t = getToken();
+      if (!t) return alert('पहले ADMIN_TOKEN से login करें');
+      window.open('/auth/youtube?token=' + encodeURIComponent(t), '_blank');
+    }
+
+    if (getToken()) {
+      loadDrafts();
+      loadHealth();
+    }
+  </script>
+</body>
+</html>
