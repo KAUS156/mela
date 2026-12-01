@@ -1,0 +1,56 @@
+name: Publish political shorts (3 times daily)
+
+on:
+  schedule:
+    # 09:00, 16:00 and 20:00 India Standard Time (UTC+5:30)
+    - cron: '30 3,10,14 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: political-shorts-publish
+  cancel-in-progress: false
+
+jobs:
+  trigger-render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake Render and trigger video generation
+        id: trigger
+        env:
+          RENDER_APP_URL: ${{ secrets.RENDER_APP_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          set -e
+          if [ -z "$RENDER_APP_URL" ] || [ -z "$ADMIN_TOKEN" ]; then
+            echo "Missing GitHub secrets: RENDER_APP_URL and/or ADMIN_TOKEN"
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            --retry 5 --retry-all-errors --retry-delay 15 \
+            --max-time 40 \
+            -X POST "${RENDER_APP_URL%/}/api/cron/run" \
+            -H "x-admin-token: ${ADMIN_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+
+      - name: Keep Render awake and wait for the video job
+        env:
+          RENDER_APP_URL: ${{ secrets.RENDER_APP_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          set -e
+          for attempt in $(seq 1 20); do
+            sleep 60
+            STATUS=$(curl --fail-with-body --silent --show-error \
+              --retry 3 --retry-all-errors --retry-delay 10 --max-time 40 \
+              "${RENDER_APP_URL%/}/api/cron/status" \
+              -H "x-admin-token: ${ADMIN_TOKEN}")
+            echo "Render job status: $STATUS"
+            RUNNING=$(echo "$STATUS" | python -c "import json,sys; print(str(json.load(sys.stdin).get('running', False)).lower())")
+            if [ "$RUNNING" != "true" ]; then
+              echo "Render job has finished."
+              exit 0
+            fi
+          done
+          echo "Job still running after 20 minutes; Render status check timed out."
+          exit 1

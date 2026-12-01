@@ -1,0 +1,56 @@
+services:
+  - type: web
+    name: political-shorts-bot
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: TZ
+        value: Asia/Kolkata
+      - key: NODE_ENV
+        value: production
+      - key: AUTO_PUBLISH
+        value: "true"
+      - key: EXTERNAL_SCHEDULER
+        value: "true"
+      - key: AI_PROVIDER
+        value: auto
+      - key: AI_BACKGROUND_GENERATION
+        value: "false"
+      - key: GEMINI_THUMBNAIL_ENABLED
+        value: "false"
+      - key: TTS_PROVIDER
+        value: edge
+      - key: EDGE_TTS_VOICE
+        value: hi-IN-MadhurNeural
+      - key: BGM_VOLUME
+        value: "0.16"
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: YOUTUBE_CLIENT_ID
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
+        sync: false
+      - key: YOUTUBE_REFRESH_TOKEN
+        sync: false
+      - key: YOUTUBE_REDIRECT_URI
+        sync: false
+      - key: META_ACCESS_TOKEN
+        sync: false
+      - key: FACEBOOK_PAGE_ID
+        sync: false
+      - key: INSTAGRAM_BUSINESS_ACCOUNT_ID
+        sync: false
+      - key: META_GRAPH_VERSION
+        value: v27.0
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false

@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+node_modules/
+output/audio/*
+output/videos/*
+output/thumbnails/*
+output/backgrounds/*
+output/tmp_text/
+data/drafts.json
+data/used_topics.json
+!output/audio/.gitkeep
+!output/videos/.gitkeep
+!output/thumbnails/.gitkeep
+!output/backgrounds/.gitkeep

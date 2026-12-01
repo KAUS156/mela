@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+.env
+.env.*
+!.env.example
+output/audio/*
+output/videos/*
+output/thumbnails/*
+output/backgrounds/*
+output/tmp_text
+data/drafts.json
+data/used_topics.json
