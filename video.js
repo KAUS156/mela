@@ -513,7 +513,7 @@ export async function createShortsVideo({
 export async function createPremiumThumbnail({
   outPath,
   mainText,
-  backgroundPath = path.resolve('assets', 'backgrounds', 'newsroom.png'),
+  backgroundPath = path.resolve('assets', 'backgrounds', 'hh.png'),
   tmpTxtDir = path.resolve('output', 'tmp_text', 'thumb_default'),
 }) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
