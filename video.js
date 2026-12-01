@@ -176,40 +176,27 @@ async function tryPollinationsBackground(prompt, outPath) {
 }
 
 async function generateRichEditorialFallbackBackground(outPath, mood = 'serious') {
-  // Video background fallback: use the repository newsroom image without
-  // adding any extra red/yellow bars or off-canvas drawboxes.
   const bundled = path.resolve('assets', 'backgrounds', 'newsroom.png');
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
 
+  // Use the repository's common newsroom image as-is. No drawboxes,
+  // random crop, or off-canvas coordinates are applied here.
   if (fs.existsSync(bundled)) {
-    await execFileAsync('ffmpeg', [
-      '-y',
-      '-i', bundled,
-      '-vf',
-      `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,` +
-      `crop=${WIDTH}:${HEIGHT},setsar=1,eq=contrast=1.08:saturation=1.08,vignette=PI/7`,
-      '-frames:v', '1',
-      '-update', '1',
-      outPath,
-    ], { maxBuffer: 10 * 1024 * 1024 });
+    fs.copyFileSync(bundled, outPath);
+    console.log(`[Background] Using bundled newsroom background: ${outPath}`);
     return outPath;
   }
 
-  console.warn('[Background] newsroom.png missing; using plain navy fallback.');
-try {
+  // Last-resort background if the bundled image was not uploaded.
   await execFileAsync('ffmpeg', [
     '-y',
-    '-i', bundled,
-    '-vf',
-    `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},setsar=1`,
+    '-f', 'lavfi',
+    '-i', `color=c=#091426:s=${WIDTH}x${HEIGHT}:d=1`,
     '-frames:v', '1',
-    '-q:v', '2',
-    '-update', '1',
+    '-c:v', 'png',
     outPath,
-  ], { maxBuffer: 20 * 1024 * 1024 });
-} catch (err) {
-  console.error('[BACKGROUND FFMPEG ERROR]', err.stderr || err.message);
-  throw err;
+  ], { maxBuffer: 10 * 1024 * 1024 });
+  return outPath;
 }
 
 async function generateAiBackground({ prompt, draftId, mood = 'serious' }) {
@@ -257,6 +244,7 @@ async function generateAiBackground({ prompt, draftId, mood = 'serious' }) {
 
   return generateRichEditorialFallbackBackground(outPath, mood);
 }
+
 
 function getMoodVisualStyle(mood = 'serious') {
   const styles = {
@@ -340,39 +328,50 @@ export async function createShortsVideo({
   visualPrompt = '',
   musicMood = 'serious',
 }) {
+  if (!draftId) throw new Error('draftId is required.');
+  if (!audioPath || !fs.existsSync(audioPath)) {
+    throw new Error(`Audio file not found: ${audioPath || '(empty path)'}`);
+  }
+
   const videoDir = path.resolve('output', 'videos');
   const thumbDir = path.resolve('output', 'thumbnails');
   const audioDir = path.resolve('output', 'audio');
-  const tmpTxtDir = path.resolve('output', 'tmp_text', draftId);
-  for (const dir of [videoDir, thumbDir, audioDir, tmpTxtDir]) fs.mkdirSync(dir, { recursive: true });
+  const tmpTxtDir = path.resolve('output', 'tmp_text', String(draftId));
+  for (const dir of [videoDir, thumbDir, audioDir, tmpTxtDir]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
 
   const outMp4 = path.join(videoDir, `${draftId}.mp4`);
-  const thumbPath = path.join(thumbDir, `${draftId}.jpg`);
+  // PNG is used intentionally: it is supported by YouTube and avoids
+  // relying on a JPEG encoder/muxer on the Render FFmpeg build.
+  let thumbPath = path.join(thumbDir, `${draftId}.png`);
   const autoBgmPath = path.join(audioDir, `${draftId}_bgm.aac`);
 
+  // Video may use its own AI-generated scene. Thumbnail always uses the
+  // single common newsroom.png from the repository.
   const backgroundPath = await generateAiBackground({
     prompt: visualPrompt || `${title}. ${scriptText}`,
     draftId,
     mood: musicMood,
   });
 
-  // हर वीडियो के thumbnail के लिए एक ही स्थायी background.
-  const thumbBgPath = path.resolve('assets', 'backgrounds', 'newsroom.png');
-  if (!fs.existsSync(thumbBgPath)) {
-    throw new Error(`Common thumbnail background missing: ${thumbBgPath}`);
+  const commonThumbnailPath = path.resolve('assets', 'backgrounds', 'newsroom.png');
+  if (!fs.existsSync(commonThumbnailPath)) {
+    throw new Error(`Common thumbnail background missing: ${commonThumbnailPath}`);
   }
 
-  const hasBackground = fs.existsSync(backgroundPath);
   const duration = await getAudioDuration(audioPath);
-  const targetDuration = Math.min(59, Math.ceil(duration) + 0.4);
+  const targetDuration = Math.min(59, Math.max(1, Math.ceil(duration) + 0.4));
   const safeTitle = wrapText(title || 'राजनीति आज', 25, 2);
-  const safeThumb = wrapText(thumbnailText || title || 'राजनीति विश्लेषण', 16, 2);
+  const safeThumb = wrapText(thumbnailText || title || 'राजनीति विश्लेषण', 15, 2);
   const fontOption = ffmpegFontOption();
   const captions = buildCaptions(scriptText, duration);
   const style = getMoodVisualStyle(musicMood);
 
-  const musicEnabled = String(process.env.AI_MUSIC_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
+  const musicEnabled =
+    String(process.env.AI_MUSIC_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
   let bgmPath = null;
+
   if (musicEnabled) {
     bgmPath = pickUserMusic(musicMood);
     if (!bgmPath) {
@@ -384,40 +383,67 @@ export async function createShortsVideo({
     console.log('[AI Music] Disabled by AI_MUSIC_ENABLED=false; using voice only.');
   }
 
+  const hasBackground = fs.existsSync(backgroundPath);
   const bgInput = hasBackground
     ? ['-loop', '1', '-framerate', String(FPS), '-i', backgroundPath]
     : ['-f', 'lavfi', '-i', `color=c=#091120:s=${WIDTH}x${HEIGHT}:r=${FPS}:d=${targetDuration}`];
 
-  const titleTxtFile = escapeFfmpegPath(writeTextAsset(tmpTxtDir, 'title.txt', safeTitle));
-  const labelTxtFile = escapeFfmpegPath(writeTextAsset(tmpTxtDir, 'label.txt', style.label));
+  const titleTxtFile = escapeFfmpegPath(
+    writeTextAsset(tmpTxtDir, 'title.txt', safeTitle)
+  );
+  const labelTxtFile = escapeFfmpegPath(
+    writeTextAsset(tmpTxtDir, 'label.txt', style.label)
+  );
   const bgmVolume = getBgVolume();
 
+  // Split the voice stream once: one branch drives the waveform and the
+  // other branch is mixed into the final audio. This avoids reusing one
+  // FFmpeg input pad in two filters.
   const filterParts = [
-    `[0:v]scale=1200:2134:force_original_aspect_ratio=increase,crop=1200:2134,zoompan=z='min(zoom+0.0006,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${WIDTH}x${HEIGHT}:fps=${FPS},setsar=1,eq=saturation=${style.sat},drawbox=x=0:y=0:w=${WIDTH}:h=${HEIGHT}:color=${style.tint}:t=fill,drawbox=x=0:y=0:w=${WIDTH}:h=14:color=${style.accent}:t=fill,drawbox=x=42:y=74:w=636:h=250:color=#08111f@0.86:t=fill[base]`,
+    `[0:v]scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,` +
+      `crop=${WIDTH}:${HEIGHT},setsar=1,` +
+      `zoompan=z='min(zoom+0.0005,1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${WIDTH}x${HEIGHT}:fps=${FPS},` +
+      `eq=saturation=${style.sat},` +
+      `drawbox=x=0:y=0:w=${WIDTH}:h=${HEIGHT}:color=${style.tint}:t=fill,` +
+      `drawbox=x=42:y=74:w=636:h=250:color=#08111f@0.86:t=fill[base]`,
     `[base]drawtext=${fontOption}textfile='${labelTxtFile}':fontcolor=#fca5a5:fontsize=25:x=75:y=104[head]`,
     `[head]drawtext=${fontOption}textfile='${titleTxtFile}':fontcolor=white:fontsize=38:line_spacing=10:x=75:y=157[vhead]`,
-    `[1:a]showwaves=s=640x70:mode=cline:rate=${FPS}:colors=${style.accent}|#fb923c[waves]`,
+    `[1:a]asplit=2[voiceSrc][waveSrc]`,
+    `[waveSrc]showwaves=s=640x70:mode=cline:rate=${FPS}:colors=${style.accent}|#fb923c[waves]`,
     `[vhead][waves]overlay=40:1130[vbase]`,
   ];
 
   let captionInput = 'vbase';
   captions.forEach((caption, index) => {
     const captionOutput = `caption${index}`;
-    const capTxtFile = escapeFfmpegPath(writeTextAsset(tmpTxtDir, `cap_${index}.txt`, caption.text));
+    const capTxtFile = escapeFfmpegPath(
+      writeTextAsset(tmpTxtDir, `cap_${index}.txt`, caption.text)
+    );
     filterParts.push(
-      `[${captionInput}]drawtext=${fontOption}textfile='${capTxtFile}':fontcolor=white:fontsize=48:line_spacing=12:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.72:boxborderw=28:enable='between(t,${caption.start.toFixed(3)},${caption.end.toFixed(3)})'[${captionOutput}]`
+      `[${captionInput}]drawtext=${fontOption}textfile='${capTxtFile}':` +
+        `fontcolor=white:fontsize=48:line_spacing=12:` +
+        `x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.72:` +
+        `boxborderw=28:enable='between(t,${caption.start.toFixed(3)},${caption.end.toFixed(3)})'` +
+        `[${captionOutput}]`
     );
     captionInput = captionOutput;
   });
 
-  filterParts.push(`[${captionInput}]null[v]`, `[1:a]volume=1.0[voice]`);
+  filterParts.push(`[${captionInput}]null[v]`, '[voiceSrc]volume=1.0[voice]');
+
   if (bgmPath) {
     filterParts.push(
-      `[2:a]volume=${bgmVolume},afade=t=in:st=0:d=0.8,afade=t=out:st=${Math.max(0, targetDuration - 1.3)}:d=1.1[bgm]`,
-      `[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2,aformat=sample_rates=48000:channel_layouts=stereo,alimiter=limit=0.95[aout]`
+      `[2:a]volume=${bgmVolume},afade=t=in:st=0:d=0.8,` +
+        `afade=t=out:st=${Math.max(0, targetDuration - 1.3)}:d=1.1[bgm]`,
+      '[voice][bgm]amix=inputs=2:duration=first:dropout_transition=2,' +
+        'aformat=sample_rates=48000:channel_layouts=stereo,' +
+        'alimiter=limit=0.95[aout]'
     );
   } else {
-    filterParts.push(`[voice]aformat=sample_rates=48000:channel_layouts=stereo,alimiter=limit=0.95[aout]`);
+    filterParts.push(
+      '[voice]aformat=sample_rates=48000:channel_layouts=stereo,' +
+        'alimiter=limit=0.95[aout]'
+    );
   }
 
   const filterComplex = filterParts.join(';');
@@ -428,48 +454,50 @@ export async function createShortsVideo({
       [
         '-y',
         ...bgInput,
-        '-i',
-        audioPath,
+        '-i', audioPath,
         ...(bgmPath ? ['-stream_loop', '-1', '-i', bgmPath] : []),
-        '-filter_complex',
-        filterComplex,
-        '-map',
-        '[v]',
-        '-map',
-        '[aout]',
-        '-t',
-        String(targetDuration),
-        '-r',
-        String(FPS),
-        '-c:v',
-        'libx264',
-        '-preset',
-        'ultrafast',
-        '-threads',
-        '1',
-        '-pix_fmt',
-        'yuv420p',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-ar',
-        '48000',
-        '-ac',
-        '2',
-        '-movflags',
-        '+faststart',
+        '-filter_complex', filterComplex,
+        '-map', '[v]',
+        '-map', '[aout]',
+        '-t', String(targetDuration),
+        '-r', String(FPS),
+        '-c:v', 'libx264',
+        '-preset', 'ultrafast',
+        '-threads', '1',
+        '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac',
+        '-b:a', '128k',
+        '-ar', '48000',
+        '-ac', '2',
+        '-movflags', '+faststart',
         outMp4,
       ],
-      { maxBuffer: 25 * 1024 * 1024 }
+      { maxBuffer: 30 * 1024 * 1024 }
     );
+    console.log(`[Video] Created: ${outMp4}`);
+  } catch (err) {
+    const detail = String(err.stderr || err.message || '').slice(-7000);
+    console.error(`[Video FFmpeg ERROR] ${detail}`);
+    throw new Error(`Video rendering failed: ${detail || err.message}`);
+  }
 
+  // Thumbnail failure must never discard a successfully rendered video.
+  try {
     await createPremiumThumbnail({
       outPath: thumbPath,
       mainText: safeThumb,
-      backgroundPath: thumbBgPath,
+      backgroundPath: commonThumbnailPath,
       tmpTxtDir,
     });
+  } catch (err) {
+    console.error(`[Thumbnail] Could not render headline: ${err.stderr || err.message}`);
+    try {
+      fs.copyFileSync(commonThumbnailPath, thumbPath);
+      console.warn('[Thumbnail] Using the common background without headline as a safe fallback.');
+    } catch (copyErr) {
+      console.error(`[Thumbnail] Background fallback copy failed: ${copyErr.message}`);
+      thumbPath = null;
+    }
   } finally {
     if (fs.existsSync(autoBgmPath)) {
       try { fs.unlinkSync(autoBgmPath); } catch {}
@@ -495,49 +523,51 @@ export async function createPremiumThumbnail({
     throw new Error(`Common thumbnail background missing: ${backgroundPath}`);
   }
 
-  const fontOption = ffmpegFontOption();
+  const font = resolveDevanagariFont();
+  if (!font) {
+    throw new Error('Devanagari font not found. Install fonts-noto-core in Dockerfile.');
+  }
+
   const mainWrapped = wrapText(mainText || 'बड़ा फैसला', 15, 2);
   const mainFile = escapeFfmpegPath(
     writeTextAsset(tmpTxtDir, 'thumb_main.txt', mainWrapped)
   );
+  const fontOption = `fontfile='${escapeFfmpegPath(font)}':`;
 
   // newsroom.png already contains the permanent BREAKING NEWS header.
-  // No extra red/yellow bars, badge, or footer are drawn here.
-  const baseFilter =
-    `[0:v]scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,` +
-    `crop=${WIDTH}:${HEIGHT},setsar=1,eq=contrast=1.10:saturation=1.12,` +
-    `vignette=PI/7,drawbox=x=28:y=870:w=${WIDTH - 56}:h=360:` +
-    `color=#020817@0.78:t=fill[bg]`;
-
-  const textFilter =
+  // Only the AI-generated Hindi headline is overlaid; no added red/yellow
+  // bars, badges, footer, or second AI-generated thumbnail image.
+  const filters =
+    `[0:v]scale=${WIDTH}:${HEIGHT},setsar=1,` +
+    `drawbox=x=34:y=890:w=${WIDTH - 68}:h=300:color=black@0.42:t=fill[bg];` +
     `[bg]drawtext=${fontOption}textfile='${mainFile}':` +
-    `fontcolor=white:borderw=4:bordercolor=#020617:` +
-    `fontsize=76:line_spacing=18:x=(w-text_w)/2:y=960[vout]`;
+    `fontcolor=white:borderw=3:bordercolor=#061329:` +
+    `fontsize=68:line_spacing=14:x=(w-text_w)/2:y=980:` +
+    `box=0[vout]`;
 
   try {
     await execFileAsync('ffmpeg', [
-      '-y', '-i', backgroundPath,
-      '-filter_complex', `${baseFilter};${textFilter}`,
+      '-y',
+      '-i', backgroundPath,
+      '-filter_complex', filters,
       '-map', '[vout]',
       '-frames:v', '1',
-      '-q:v', '2',
-      '-update', '1',
+      '-c:v', 'png',
+      '-pix_fmt', 'rgb24',
       outPath,
-    ], { maxBuffer: 10 * 1024 * 1024 });
+    ], { maxBuffer: 20 * 1024 * 1024 });
+
+    if (!fs.existsSync(outPath) || fs.statSync(outPath).size < 4096) {
+      throw new Error('FFmpeg did not create a valid PNG thumbnail.');
+    }
     console.log(`[Thumbnail] Created with common newsroom background: ${outPath}`);
     return outPath;
   } catch (err) {
-    // Never fail an otherwise completed video because thumbnail text rendering
-    // failed on the host. Save the same common background as a clean thumbnail.
-    console.error(`[Thumbnail] Text rendering failed; creating background-only thumbnail: ${err.message}`);
-    await execFileAsync('ffmpeg', [
-      '-y', '-i', backgroundPath,
-      '-vf', `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},setsar=1`,
-      '-frames:v', '1',
-      '-q:v', '2',
-      '-update', '1',
-      outPath,
-    ], { maxBuffer: 10 * 1024 * 1024 });
+    console.error(`[Thumbnail FFmpeg ERROR] ${err.stderr || err.message}`);
+    // Safe fallback: copy the already-valid PNG. Do not run a second FFmpeg
+    // conversion command that could fail in the same Render environment.
+    fs.copyFileSync(backgroundPath, outPath);
+    console.warn(`[Thumbnail] Saved background-only fallback: ${outPath}`);
     return outPath;
   }
 }
