@@ -176,44 +176,33 @@ async function tryPollinationsBackground(prompt, outPath) {
 }
 
 async function generateRichEditorialFallbackBackground(outPath, mood = 'serious') {
-  const palettes = {
-    serious: { tint: '0x061229', accent: '0xef4444', gold: '0xf59e0b', hue: -10 },
-    hopeful: { tint: '0x071f36', accent: '0xf59e0b', gold: '0xfbbf24', hue: 26 },
-    dramatic: { tint: '0x1d060d', accent: '0xdc2626', gold: '0xf97316', hue: -32 },
-    calm: { tint: '0x06192e', accent: '0x38bdf8', gold: '0xfbbf24', hue: 16 },
-    energetic: { tint: '0x200c04', accent: '0xf97316', gold: '0xfacc15', hue: 22 },
-    emotional: { tint: '0x170922', accent: '0xfb7185', gold: '0xf59e0b', hue: -20 },
-  };
-  const p = palettes[mood] || palettes.serious;
+  // Video background fallback: use the repository newsroom image without
+  // adding any extra red/yellow bars or off-canvas drawboxes.
   const bundled = path.resolve('assets', 'backgrounds', 'newsroom.png');
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
 
   if (fs.existsSync(bundled)) {
-    const zoomScale = 1.12 + (Math.floor(Math.random() * 14) / 100);
-    const scaledW = Math.round(WIDTH * zoomScale);
-    const scaledH = Math.round(HEIGHT * zoomScale);
-    const maxOffsetX = Math.max(0, scaledW - WIDTH);
-    const cropX = Math.floor(Math.random() * (maxOffsetX + 1));
-    const cropY = Math.floor(Math.random() * Math.max(1, Math.min(90, scaledH - HEIGHT)));
-
     await execFileAsync('ffmpeg', [
-      '-y', '-i', bundled,
+      '-y',
+      '-i', bundled,
       '-vf',
-      `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT}:${cropX}:${cropY},` +
-      `hue=h=${p.hue}:s=1.25,eq=contrast=1.16:brightness=0.03,vignette=PI/5,` +
-      `drawbox=x=0:y=0:w=${WIDTH}:h=24:color=${p.accent}:t=fill,` +
-      `drawbox=x=0:y=24:w=${WIDTH}:h=10:color=${p.gold}:t=fill,` +
-      `drawbox=x=54:y=110:w=220:h=52:color=${p.accent}@0.92:t=fill,` +
-      `drawbox=x=806:y=110:w=220:h=52:color=${p.gold}@0.90:t=fill`,
-      '-frames:v', '1', outPath,
-    ]);
+      `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,` +
+      `crop=${WIDTH}:${HEIGHT},setsar=1,eq=contrast=1.08:saturation=1.08,vignette=PI/7`,
+      '-frames:v', '1',
+      '-update', '1',
+      outPath,
+    ], { maxBuffer: 10 * 1024 * 1024 });
     return outPath;
   }
 
+  console.warn('[Background] newsroom.png missing; using plain navy fallback.');
   await execFileAsync('ffmpeg', [
     '-y',
     '-f', 'lavfi',
-    '-i', `color=c=${p.tint}:s=${WIDTH}x${HEIGHT}:d=1`,
-    '-frames:v', '1', outPath,
+    '-i', `color=c=#091426:s=${WIDTH}x${HEIGHT}:d=1`,
+    '-frames:v', '1',
+    '-update', '1',
+    outPath,
   ]);
   return outPath;
 }
@@ -399,10 +388,10 @@ export async function createShortsVideo({
   const bgmVolume = getBgVolume();
 
   const filterParts = [
-    `[0:v]scale=1200:2134:force_original_aspect_ratio=increase,crop=1200:2134,zoompan=z='min(zoom+0.0006,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${WIDTH}x${HEIGHT}:fps=${FPS},setsar=1,eq=saturation=${style.sat},drawbox=x=0:y=0:w=${WIDTH}:h=${HEIGHT}:color=${style.tint}:t=fill,drawbox=x=0:y=0:w=${WIDTH}:h=14:color=${style.accent}:t=fill,drawbox=x=42:y=74:w=996:h=250:color=#08111f@0.86:t=fill[base]`,
+    `[0:v]scale=1200:2134:force_original_aspect_ratio=increase,crop=1200:2134,zoompan=z='min(zoom+0.0006,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${WIDTH}x${HEIGHT}:fps=${FPS},setsar=1,eq=saturation=${style.sat},drawbox=x=0:y=0:w=${WIDTH}:h=${HEIGHT}:color=${style.tint}:t=fill,drawbox=x=0:y=0:w=${WIDTH}:h=14:color=${style.accent}:t=fill,drawbox=x=42:y=74:w=636:h=250:color=#08111f@0.86:t=fill[base]`,
     `[base]drawtext=${fontOption}textfile='${labelTxtFile}':fontcolor=#fca5a5:fontsize=25:x=75:y=104[head]`,
     `[head]drawtext=${fontOption}textfile='${titleTxtFile}':fontcolor=white:fontsize=38:line_spacing=10:x=75:y=157[vhead]`,
-    `[1:a]showwaves=s=1000x100:mode=cline:rate=${FPS}:colors=${style.accent}|#fb923c[waves]`,
+    `[1:a]showwaves=s=640x70:mode=cline:rate=${FPS}:colors=${style.accent}|#fb923c[waves]`,
     `[vhead][waves]overlay=40:1130[vbase]`,
   ];
 
@@ -494,6 +483,9 @@ export async function createPremiumThumbnail({
   backgroundPath = path.resolve('assets', 'backgrounds', 'newsroom.png'),
   tmpTxtDir = path.resolve('output', 'tmp_text', 'thumb_default'),
 }) {
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.mkdirSync(tmpTxtDir, { recursive: true });
+
   if (!fs.existsSync(backgroundPath)) {
     throw new Error(`Common thumbnail background missing: ${backgroundPath}`);
   }
@@ -504,26 +496,43 @@ export async function createPremiumThumbnail({
     writeTextAsset(tmpTxtDir, 'thumb_main.txt', mainWrapped)
   );
 
-  // newsroom.png में BREAKING NEWS header पहले से मौजूद है।
-  // यहाँ कोई अतिरिक्त लाल/पीली पट्टी, badge या footer नहीं जोड़ा जाता।
-  const filters = [
-    `[0:v]scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},eq=contrast=1.10:saturation=1.12,vignette=PI/7,` +
-    `drawbox=x=28:y=870:w=${WIDTH - 56}:h=360:color=#020817@0.78:t=fill[bg]`,
-    `[bg]drawtext=${fontOption}textfile='${mainFile}':fontcolor=white:borderw=4:bordercolor=#020617:fontsize=76:line_spacing=18:x=(w-text_w)/2:y=960[vout]`,
-  ].join(';');
+  // newsroom.png already contains the permanent BREAKING NEWS header.
+  // No extra red/yellow bars, badge, or footer are drawn here.
+  const baseFilter =
+    `[0:v]scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,` +
+    `crop=${WIDTH}:${HEIGHT},setsar=1,eq=contrast=1.10:saturation=1.12,` +
+    `vignette=PI/7,drawbox=x=28:y=870:w=${WIDTH - 56}:h=360:` +
+    `color=#020817@0.78:t=fill[bg]`;
 
-  await execFileAsync(
-    'ffmpeg',
-    [
+  const textFilter =
+    `[bg]drawtext=${fontOption}textfile='${mainFile}':` +
+    `fontcolor=white:borderw=4:bordercolor=#020617:` +
+    `fontsize=76:line_spacing=18:x=(w-text_w)/2:y=960[vout]`;
+
+  try {
+    await execFileAsync('ffmpeg', [
       '-y', '-i', backgroundPath,
-      '-filter_complex', filters,
+      '-filter_complex', `${baseFilter};${textFilter}`,
       '-map', '[vout]',
       '-frames:v', '1',
       '-q:v', '2',
+      '-update', '1',
       outPath,
-    ],
-    { maxBuffer: 10 * 1024 * 1024 }
-  );
-
-  return outPath;
+    ], { maxBuffer: 10 * 1024 * 1024 });
+    console.log(`[Thumbnail] Created with common newsroom background: ${outPath}`);
+    return outPath;
+  } catch (err) {
+    // Never fail an otherwise completed video because thumbnail text rendering
+    // failed on the host. Save the same common background as a clean thumbnail.
+    console.error(`[Thumbnail] Text rendering failed; creating background-only thumbnail: ${err.message}`);
+    await execFileAsync('ffmpeg', [
+      '-y', '-i', backgroundPath,
+      '-vf', `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},setsar=1`,
+      '-frames:v', '1',
+      '-q:v', '2',
+      '-update', '1',
+      outPath,
+    ], { maxBuffer: 10 * 1024 * 1024 });
+    return outPath;
+  }
 }
