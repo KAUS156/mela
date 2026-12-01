@@ -196,15 +196,20 @@ async function generateRichEditorialFallbackBackground(outPath, mood = 'serious'
   }
 
   console.warn('[Background] newsroom.png missing; using plain navy fallback.');
+try {
   await execFileAsync('ffmpeg', [
     '-y',
-    '-f', 'lavfi',
-    '-i', `color=c=#091426:s=${WIDTH}x${HEIGHT}:d=1`,
+    '-i', bundled,
+    '-vf',
+    `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},setsar=1`,
     '-frames:v', '1',
+    '-q:v', '2',
     '-update', '1',
     outPath,
-  ]);
-  return outPath;
+  ], { maxBuffer: 20 * 1024 * 1024 });
+} catch (err) {
+  console.error('[BACKGROUND FFMPEG ERROR]', err.stderr || err.message);
+  throw err;
 }
 
 async function generateAiBackground({ prompt, draftId, mood = 'serious' }) {
