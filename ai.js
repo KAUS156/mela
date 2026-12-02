@@ -36,6 +36,11 @@ function buildTitleDrivenVisualPrompt(titleText, topic, mood, seed = 0) {
   return `Premium 9:16 vertical Indian political YouTube Shorts visual for headline "${titleText}" (context: "${topic}"). Features ${scene}, ${lightingByMood}. Clean composition with clear framing. Strictly NO text, NO letters, NO words, NO numbers, NO watermarks, NO channel logos.`;
 }
 
+function buildThumbnailSpecificPrompt(titleText, topic, mood, seed = 0) {
+  const base = buildTitleDrivenVisualPrompt(titleText, topic, mood, seed + 1);
+  return `High-CTR viral YouTube Shorts thumbnail artwork: ${base} Bold hero subject centered in upper-middle frame, dramatic studio depth of field, rich gold and crimson rim light, dark vignette at bottom for Hindi headline overlay.`;
+}
+
 function buildTitleDrivenThumbText(titleText, topic) {
   const base = cleanTitleForDisplay(titleText, topic)
     .replace(/[A-Za-z|—–-]+/g, ' ')
@@ -81,6 +86,7 @@ function buildBuiltInFallbackScript(topic) {
     keywords: ['राजनीति', 'भारत', 'विश्लेषण', 'नीति', 'shorts'],
     thumbnailText: buildTitleDrivenThumbText(cleanT, cleanTopic),
     visualPrompt: buildTitleDrivenVisualPrompt(cleanT, cleanTopic, mood, seed),
+    thumbnailPrompt: buildThumbnailSpecificPrompt(cleanT, cleanTopic, mood, seed),
     musicMood: mood,
     topic: cleanTopic,
   };
@@ -190,7 +196,7 @@ export async function generatePoliticalShortScript(customTopic = '') {
 नियम:
 1. पहले एक दमदार High-CTR हिंदी टाइटल ("title") चुनें (65 अक्षर तक, जिज्ञासा जगाने वाला + #shorts)।
 2. "thumbnailText" उसी चुने हुए "title" के मुख्य 2-4 हिंदी शब्द होने चाहिए (हर वीडियो में बिल्कुल नया और अलग)।
-3. "visualPrompt" अंग्रेजी में हो और वीडियो के लिए विषय से जुड़ा भारतीय राजनीतिक दृश्य बताए। Thumbnail की कोई image या image prompt नहीं बनाना है।
+3. "thumbnailPrompt" और "visualPrompt" दोनों अंग्रेजी में हों और उसी चुने हुए "title" के हिसाब से एक नया भारतीय पॉलिटिकल दृश्य (जैसे Indian politician at press podium, Parliament backdrop, dramatic studio rim lighting) बनाएं — बिना किसी text, letters या watermark के।
 4. केवल शुद्ध JSON लौटाएँ, कोई अतिरिक्त टेक्स्ट नहीं।
 
 JSON संरचना:
@@ -201,6 +207,7 @@ JSON संरचना:
   "tags": ["राजनीति", "भारतीय राजनीति", "हिंदी शॉर्ट्स", "shorts", "news"],
   "keywords": ["कीवर्ड1", "कीवर्ड2", "कीवर्ड3", "कीवर्ड4", "कीवर्ड5"],
   "thumbnailText": "...",
+  "thumbnailPrompt": "...",
   "visualPrompt": "...",
   "musicMood": "serious"
 }`;
@@ -208,7 +215,7 @@ JSON संरचना:
   const userPrompt = `रन ID #${runId}
 मूल विषय: "${topic}"
 
-पहले इस विषय पर एक हाई-CTR "title" तय करें, और फिर उसी "title" के अनुसार "script", "thumbnailText", "visualPrompt" और "musicMood" तैयार करें।`;
+पहले इस विषय पर एक हाई-CTR "title" तय करें, और फिर उसी "title" के अनुसार "script", "thumbnailText", "thumbnailPrompt", "visualPrompt" और "musicMood" तैयार करें।`;
 
   let rawText = '';
 
@@ -273,6 +280,12 @@ function parseScriptResponse(rawText, fallbackTopic, seed = 0) {
         ? `${rawVisual.slice(0, 720)} Aligned with headline: "${displayTitle}".`
         : buildTitleDrivenVisualPrompt(displayTitle, fallbackTopic, mood, seed);
 
+    const rawThumbPrompt = String(parsed.thumbnailPrompt || '').trim();
+    const thumbnailPrompt =
+      rawThumbPrompt.length >= 25
+        ? `${rawThumbPrompt.slice(0, 720)} Hero political thumbnail visual for: "${displayTitle}".`
+        : buildThumbnailSpecificPrompt(displayTitle, fallbackTopic, mood, seed);
+
     return {
       title,
       script: String(parsed.script || '').trim() || buildBuiltInFallbackScript(fallbackTopic).script,
@@ -288,6 +301,7 @@ function parseScriptResponse(rawText, fallbackTopic, seed = 0) {
         : ['राजनीति', 'भारत', 'चुनाव', 'सरकार', 'shorts'],
       thumbnailText: cleanThumbFromTitle(parsed.thumbnailText, displayTitle, fallbackTopic),
       visualPrompt: visualPrompt.slice(0, 900),
+      thumbnailPrompt: thumbnailPrompt.slice(0, 900),
       musicMood: mood,
       topic: fallbackTopic,
     };
