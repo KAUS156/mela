@@ -264,119 +264,6 @@ async function generateAiBackground({ prompt, draftId, mood = 'serious' }) {
   return generateRichEditorialFallbackBackground(outPath, mood);
 }
 
-/**
- * Gemini AI Premium Thumbnail Generator
- * Uses GEMINI_API_KEY to generate a complete premium 9:16 political thumbnail
- * directly matching the AI-selected headline, thumbnailText, and visual prompt.
- */
-async function generateGeminiPremiumThumbnail({
-  outPath,
-  title = '',
-  thumbnailText = '',
-  thumbnailPrompt = '',
-  mood = 'serious',
-  referenceImagePath = '',
-}) {
-  const enabled = String(process.env.GEMINI_THUMBNAIL_ENABLED || 'true').toLowerCase() !== 'false';
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!enabled || !apiKey || apiKey.length < 15 || /replace|your-|example/i.test(apiKey)) {
-    return false;
-  }
-
-  const cleanTitle = String(title || '').replace(/#shorts/gi, '').replace(/["']/g, '').trim();
-  const cleanBadge = String(thumbnailText || 'बड़ा विश्लेषण').replace(/["']/g, '').trim();
-
-  const promptText = [
-    'Create a high-CTR premium vertical 9:16 thumbnail design for an Indian political YouTube Short.',
-    `Headline / Title context: "${cleanTitle}".`,
-    `Badge text to render clearly in bold Hindi: "${cleanBadge}".`,
-    `Main high-CTR Hindi headline text to render clearly: "${cleanTitle.slice(0, 48)}".`,
-    'Visual scene:',
-    String(thumbnailPrompt || 'An Indian political leader speaking at a press podium with broadcast microphones in front of Parliament architecture, dramatic navy blue, gold, and crimson studio rim lighting').slice(0, 750),
-    `Mood: ${mood}.`,
-    'Style: flat front-facing full-bleed high-contrast broadcast thumbnail graphic, deep navy blue, gold, and crimson editorial framing, bold readable Devanagari typography over a dark bottom plate, no watermarks or clutter.',
-  ].join(' ');
-
-  const candidateModels = [
-    process.env.GEMINI_IMAGE_MODEL?.trim(),
-    'gemini-2.5-flash-image',
-    'gemini-2.0-flash-exp-image-generation',
-  ].filter(Boolean);
-
-  const uniqueModels = [...new Set(candidateModels)];
-  const parts = [{ text: promptText }];
-
-  if (referenceImagePath && fs.existsSync(referenceImagePath)) {
-    try {
-      const imgBuf = fs.readFileSync(referenceImagePath);
-      if (imgBuf.length > 0 && imgBuf.length < 8 * 1024 * 1024) {
-        const ext = path.extname(referenceImagePath).toLowerCase();
-        const mimeType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
-        parts.push({
-          inlineData: {
-            mimeType,
-            data: imgBuf.toString('base64'),
-          },
-        });
-      }
-    } catch {}
-  }
-
-  for (const model of uniqueModels) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            responseModalities: ['TEXT', 'IMAGE'],
-          },
-        }),
-        signal: AbortSignal.timeout(35000),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error?.message || `HTTP ${res.status}`);
-      }
-
-      const respParts = data.candidates?.[0]?.content?.parts || [];
-      for (const p of respParts) {
-        const inline = p.inlineData || p.inline_data;
-        if (inline?.data) {
-          const rawImg = Buffer.from(inline.data, 'base64');
-          const tempRawPath = `${outPath}.gemini_raw.png`;
-          fs.writeFileSync(tempRawPath, rawImg);
-          try {
-            await execFileAsync('ffmpeg', [
-              '-y',
-              '-i',
-              tempRawPath,
-              '-vf',
-              `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},eq=contrast=1.08:saturation=1.12`,
-              '-frames:v',
-              '1',
-              '-q:v',
-              '2',
-              outPath,
-            ]);
-          } finally {
-            try { fs.unlinkSync(tempRawPath); } catch {}
-          }
-          console.log(`[Gemini Thumbnail] Premium thumbnail created via ${model}: ${outPath}`);
-          return true;
-        }
-      }
-    } catch (err) {
-      console.warn(`[Gemini Thumbnail] Model ${model} skipped/failed: ${err.message}`);
-    }
-  }
-
-  return false;
-}
-
 function getMoodVisualStyle(mood = 'serious') {
   const styles = {
     serious: { accent: '#ef4444', tint: '#06101d@0.20', sat: 1.02, label: 'POLITICS / ANALYSIS' },
@@ -476,11 +363,6 @@ export async function createShortsVideo({
     mood: musicMood,
   });
 
-  const thumbBgPath = await generateAiBackground({
-    prompt: thumbnailPrompt || visualPrompt || `High-CTR Indian political broadcast podium visual for ${title}`,
-    draftId: `${draftId}_thumb_hero`,
-    mood: musicMood,
-  });
 
   const hasBackground = fs.existsSync(backgroundPath);
   const duration = await getAudioDuration(audioPath);
@@ -590,25 +472,14 @@ export async function createShortsVideo({
       3
     );
 
-    const geminiDone = await generateGeminiPremiumThumbnail({
+    await createPremiumThumbnail({
       outPath: thumbPath,
-      title,
-      thumbnailText: safeThumb,
-      thumbnailPrompt: thumbnailPrompt || visualPrompt,
-      mood: musicMood,
-      referenceImagePath: thumbBgPath || backgroundPath,
+      mainText: safeThumb || titleHeadline,
+      subText: '',
+      backgroundPath,
+      accentColor: '#ef4444',
+      tmpTxtDir,
     });
-
-    if (!geminiDone) {
-      await createPremiumThumbnail({
-        outPath: thumbPath,
-        mainText: titleHeadline,
-        subText: safeThumb,
-        backgroundPath: thumbBgPath || backgroundPath,
-        accentColor: style.accent,
-        tmpTxtDir,
-      });
-    }
   } finally {
     if (fs.existsSync(autoBgmPath)) {
       try { fs.unlinkSync(autoBgmPath); } catch {}
@@ -624,41 +495,49 @@ export async function createShortsVideo({
 export async function createPremiumThumbnail({
   outPath,
   mainText,
-  subText,
+  subText = '',
   backgroundPath = path.resolve('assets', 'backgrounds', 'newsroom.png'),
   accentColor = '#ef4444',
   tmpTxtDir = path.resolve('output', 'tmp_text', 'thumb_default'),
 }) {
   const hasBackground = fs.existsSync(backgroundPath);
   const fontOption = ffmpegFontOption();
-  const mainWrapped = wrapText(mainText || 'राजनीति विश्लेषण', 14, 3);
-  const badgeWrapped = wrapText(subText || 'बड़ा विश्लेषण', 22, 1);
 
-  const badgeFile = escapeFfmpegPath(writeTextAsset(tmpTxtDir, 'thumb_badge.txt', badgeWrapped));
-  const mainFile = escapeFfmpegPath(writeTextAsset(tmpTxtDir, 'thumb_main.txt', mainWrapped));
-  const footerFile = escapeFfmpegPath(writeTextAsset(tmpTxtDir, 'thumb_footer.txt', 'HIGH CTR ANALYSIS • SHORTS'));
+  // One clear AI-written Hindi hook; the visual design is fixed and never AI-generated.
+  const headline = wrapText(mainText || subText || 'बड़ा फैसला', 13, 3);
+  const headlineFile = escapeFfmpegPath(
+    writeTextAsset(tmpTxtDir, 'thumb_headline.txt', headline)
+  );
 
   const input = hasBackground
-    ? ['-loop', '1', '-i', backgroundPath]
-    : ['-f', 'lavfi', '-i', `color=c=#091120:s=${WIDTH}x${HEIGHT}:d=1`];
+    ? ['-loop', '1', '-framerate', String(FPS), '-i', backgroundPath]
+    : ['-f', 'lavfi', '-i', `color=c=#07111f:s=${WIDTH}x${HEIGHT}:d=1`];
 
   const filters = [
-    `[0:v]scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},eq=contrast=1.14:saturation=1.18,vignette=PI/6,` +
-    `drawbox=x=0:y=0:w=${WIDTH}:h=24:color=${accentColor}:t=fill,` +
-    `drawbox=x=0:y=24:w=${WIDTH}:h=10:color=#f59e0b:t=fill,` +
-    `drawbox=x=44:y=1080:w=${WIDTH - 88}:h=760:color=#040914@0.90:t=fill,` +
-    `drawbox=x=44:y=1072:w=${WIDTH - 88}:h=10:color=#f59e0b:t=fill,` +
-    `drawbox=x=44:y=1080:w=14:h=760:color=${accentColor}:t=fill,` +
-    `drawbox=x=${WIDTH - 58}:y=1080:w=14:h=760:color=${accentColor}:t=fill[bg]`,
-    `[bg]drawtext=${fontOption}textfile='${badgeFile}':fontcolor=#fef08a:fontsize=40:x=(w-text_w)/2:y=1132:box=1:boxcolor=#991b1b@0.95:boxborderw=16[badge]`,
-    `[badge]drawtext=${fontOption}textfile='${mainFile}':fontcolor=white:borderw=5:bordercolor=#020617:fontsize=74:line_spacing=20:x=(w-text_w)/2:y=1245[main]`,
-    `[main]drawtext=${fontOption}textfile='${footerFile}':fontcolor=#fbbf24:fontsize=34:x=(w-text_w)/2:y=1765[vout]`,
+    `[0:v]scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase,crop=${WIDTH}:${HEIGHT},setsar=1,eq=contrast=1.20:saturation=1.18:brightness=-0.04,vignette=PI/5,` +
+    // Restrained fixed newsroom framing; no random bars, badges, or footer text.
+    `drawbox=x=0:y=0:w=${WIDTH}:h=12:color=${accentColor}:t=fill,` +
+    `drawbox=x=0:y=12:w=${WIDTH}:h=5:color=#fbbf24:t=fill,` +
+    // Dark lower plate keeps the Hindi headline readable on every background.
+    `drawbox=x=0:y=755:w=${WIDTH}:h=525:color=#030712@0.88:t=fill,` +
+    `drawbox=x=0:y=755:w=${WIDTH}:h=7:color=#fbbf24:t=fill,` +
+    `drawbox=x=34:y=795:w=10:h=430:color=${accentColor}:t=fill[bg]`,
+    `[bg]drawtext=${fontOption}textfile='${headlineFile}':fontcolor=white:borderw=4:bordercolor=#020617:fontsize=76:line_spacing=18:x=(w-text_w)/2:y=865:fix_bounds=true[vout]`,
   ].join(';');
 
   await execFileAsync(
     'ffmpeg',
-    ['-y', ...input, '-filter_complex', filters, '-map', '[vout]', '-frames:v', '1', '-q:v', '2', outPath],
+    [
+      '-y',
+      ...input,
+      '-filter_complex', filters,
+      '-map', '[vout]',
+      '-frames:v', '1',
+      '-q:v', '2',
+      outPath,
+    ],
     { maxBuffer: 10 * 1024 * 1024 }
   );
+
   return outPath;
 }
